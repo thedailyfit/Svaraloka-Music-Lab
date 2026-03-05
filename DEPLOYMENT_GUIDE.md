@@ -41,9 +41,11 @@ Railway is where your Python code (FastAPI, Procedural Engine, AI Advisor) lives
 1. Go to [Railway.app](https://railway.app) and sign up using your GitHub account.
 2. Click **New Project** ➔ **Deploy from GitHub repo**.
 3. Select your `svaraloka-music-lab` repository.
-4. **Important Step:** Railway allows you to tell it which folder to deploy. We want to deploy the `api-gateway` and the `agent`.
-   - Go to the newly created service settings in Railway.
-   - Go to **Settings > Build > Root Directory** and type: `/services/api-gateway`
+4. **Important Step:** Railway needs to build from the root of the repository to access the shared libraries (`libs/` folder).
+   - Go to the new Railway service settings.
+   - Go to **Settings > Build > Builder** and select **Dockerfile**.
+   - Go to **Settings > Build > Root Directory** and leave it **empty** (or `/`).
+   - Go to **Settings > Build > Dockerfile Path** and type: `services/api-gateway/Dockerfile`
 5. Go to the **Variables** tab for this service and click **New Variable**. Add your Supabase URL from Step 2:
    - `VARIABLE NAME:` `DATABASE_URL`
    - `VALUE:` `postgresql://postgres:YOUR_PASSWORD_HERE@db.xxxxxx.supabase.co:5432/postgres`
