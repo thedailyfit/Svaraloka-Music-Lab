@@ -1,0 +1,39 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: "api-gateway"
+    static_configs:
+      - targets: ["api-gateway:8000"]
+    metrics_path: /metrics
+
+  - job_name: "music-generator"
+    static_configs:
+      - targets: ["music-generator:8001"]
+    metrics_path: /metrics
+
+  - job_name: "binaural-engine"
+    static_configs:
+      - targets: ["binaural-engine:8002"]
+    metrics_path: /metrics
+
+  - job_name: "ingest-service"
+    static_configs:
+      - targets: ["ingest-service:8003"]
+    metrics_path: /metrics
+
+  - job_name: "recommendation-engine"
+    static_configs:
+      - targets: ["recommendation-engine:8004"]
+    metrics_path: /metrics
+
+  - job_name: "agent"
+    static_configs:
+      - targets: ["agent:8005"]
+    metrics_path: /metrics
+
+  - job_name: "admin-dashboard"
+    static_configs:
+      - targets: ["admin-dashboard:8006"]
+    metrics_path: /metrics

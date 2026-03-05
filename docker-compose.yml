@@ -1,0 +1,317 @@
+# ═══════════════════════════════════════════════════════════════
+# Svaraloka Music Lab — Local Development Stack
+# Start everything:  docker compose up
+# Rebuild & start:   docker compose up --build
+# Stop:              docker compose down
+# ═══════════════════════════════════════════════════════════════
+
+services:
+
+  # ─── Infrastructure ────────────────────────────────────────
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: svaraloka-postgres
+    environment:
+      POSTGRES_DB: svaraloka
+      POSTGRES_USER: svaraloka
+      POSTGRES_PASSWORD: svaraloka_secret
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U svaraloka"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: svaraloka-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: svaraloka-qdrant
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:6333/healthz || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  minio:
+    image: minio/minio:latest
+    container_name: svaraloka-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: svaraloka
+      MINIO_ROOT_PASSWORD: svaraloka_secret
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  # ─── Backend Services ──────────────────────────────────────
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: services/api-gateway/Dockerfile
+    container_name: svaraloka-api-gateway
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=postgresql://svaraloka:svaraloka_secret@postgres:5432/svaraloka
+      - REDIS_URL=redis://redis:6379/0
+      - QDRANT_URL=http://qdrant:6333
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_ACCESS_KEY=svaraloka
+      - MINIO_SECRET_KEY=svaraloka_secret
+      - MUSIC_GENERATOR_URL=http://music-generator:8001
+      - BINAURAL_ENGINE_URL=http://binaural-engine:8002
+      - INGEST_SERVICE_URL=http://ingest-service:8003
+      - RECOMMENDATION_ENGINE_URL=http://recommendation-engine:8004
+      - AGENT_SERVICE_URL=http://agent:8005
+      - ADMIN_SERVICE_URL=http://admin-dashboard:8006
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+
+  music-generator:
+    build:
+      context: .
+      dockerfile: services/music-generator/Dockerfile
+    container_name: svaraloka-music-generator
+    ports:
+      - "8001:8001"
+    environment:
+      - DATABASE_URL=postgresql://svaraloka:svaraloka_secret@postgres:5432/svaraloka
+      - QDRANT_URL=http://qdrant:6333
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_ACCESS_KEY=svaraloka
+      - MINIO_SECRET_KEY=svaraloka_secret
+      - REDIS_URL=redis://redis:6379/0
+    volumes:
+      - generated_audio:/app/output
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+
+  binaural-engine:
+    build:
+      context: .
+      dockerfile: services/binaural-engine/Dockerfile
+    container_name: svaraloka-binaural-engine
+    ports:
+      - "8002:8002"
+    environment:
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_ACCESS_KEY=svaraloka
+      - MINIO_SECRET_KEY=svaraloka_secret
+    volumes:
+      - generated_audio:/app/output
+    depends_on:
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8002/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+
+  ingest-service:
+    build:
+      context: .
+      dockerfile: services/ingest-service/Dockerfile
+    container_name: svaraloka-ingest-service
+    ports:
+      - "8003:8003"
+    environment:
+      - DATABASE_URL=postgresql://svaraloka:svaraloka_secret@postgres:5432/svaraloka
+      - REDIS_URL=redis://redis:6379/0
+      - QDRANT_URL=http://qdrant:6333
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_ACCESS_KEY=svaraloka
+      - MINIO_SECRET_KEY=svaraloka_secret
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8003/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+
+  analysis-worker:
+    build:
+      context: .
+      dockerfile: services/analysis-worker/Dockerfile
+    container_name: svaraloka-analysis-worker
+    environment:
+      - DATABASE_URL=postgresql://svaraloka:svaraloka_secret@postgres:5432/svaraloka
+      - REDIS_URL=redis://redis:6379/0
+      - QDRANT_URL=http://qdrant:6333
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_ACCESS_KEY=svaraloka
+      - MINIO_SECRET_KEY=svaraloka_secret
+      - HEALTH_PORT=8007
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8007/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+
+  recommendation-engine:
+    build:
+      context: .
+      dockerfile: services/recommendation-engine/Dockerfile
+    container_name: svaraloka-recommendation-engine
+    ports:
+      - "8004:8004"
+    environment:
+      - DATABASE_URL=postgresql://svaraloka:svaraloka_secret@postgres:5432/svaraloka
+      - QDRANT_URL=http://qdrant:6333
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - LLM_MODEL=${LLM_MODEL:-gpt-3.5-turbo}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8004/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+
+  agent:
+    build:
+      context: .
+      dockerfile: services/agent/Dockerfile
+    container_name: svaraloka-agent
+    ports:
+      - "8005:8005"
+    environment:
+      - DATABASE_URL=postgresql://svaraloka:svaraloka_secret@postgres:5432/svaraloka
+      - QDRANT_URL=http://qdrant:6333
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - LLM_MODEL=${LLM_MODEL:-gpt-3.5-turbo}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8005/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+
+  # ─── Monitoring (optional — will start but not block) ──────
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: svaraloka-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./infra/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: svaraloka-grafana
+    ports:
+      - "3001:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./infra/monitoring/grafana-dashboard.json:/var/lib/grafana/dashboards/svaraloka.json
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  qdrant_data:
+  minio_data:
+  generated_audio:
+  prometheus_data:
+  grafana_data:

@@ -1,0 +1,236 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-gateway
+  namespace: svaraloka
+  labels:
+    app: api-gateway
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: api-gateway
+  template:
+    metadata:
+      labels:
+        app: api-gateway
+    spec:
+      containers:
+        - name: api-gateway
+          image: svaraloka/api-gateway:latest
+          ports:
+            - containerPort: 8000
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: svaraloka-secrets
+                  key: database-url
+            - name: REDIS_URL
+              value: "redis://redis-svc:6379/0"
+            - name: QDRANT_URL
+              value: "http://qdrant-svc:6333"
+            - name: MINIO_ENDPOINT
+              value: "minio-svc:9000"
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "250m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 8000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-gateway-svc
+  namespace: svaraloka
+spec:
+  selector:
+    app: api-gateway
+  ports:
+    - port: 8000
+      targetPort: 8000
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: music-generator
+  namespace: svaraloka
+  labels:
+    app: music-generator
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: music-generator
+  template:
+    metadata:
+      labels:
+        app: music-generator
+    spec:
+      containers:
+        - name: music-generator
+          image: svaraloka/music-generator:latest
+          ports:
+            - containerPort: 8001
+          env:
+            - name: MINIO_ENDPOINT
+              value: "minio-svc:9000"
+            - name: REDIS_URL
+              value: "redis://redis-svc:6379/0"
+          resources:
+            requests:
+              memory: "1Gi"
+              cpu: "500m"
+            limits:
+              memory: "4Gi"
+              cpu: "2000m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: music-generator-svc
+  namespace: svaraloka
+spec:
+  selector:
+    app: music-generator
+  ports:
+    - port: 8001
+      targetPort: 8001
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: binaural-engine
+  namespace: svaraloka
+  labels:
+    app: binaural-engine
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: binaural-engine
+  template:
+    metadata:
+      labels:
+        app: binaural-engine
+    spec:
+      containers:
+        - name: binaural-engine
+          image: svaraloka/binaural-engine:latest
+          ports:
+            - containerPort: 8002
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "250m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: binaural-engine-svc
+  namespace: svaraloka
+spec:
+  selector:
+    app: binaural-engine
+  ports:
+    - port: 8002
+      targetPort: 8002
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: recommendation-engine
+  namespace: svaraloka
+  labels:
+    app: recommendation-engine
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: recommendation-engine
+  template:
+    metadata:
+      labels:
+        app: recommendation-engine
+    spec:
+      containers:
+        - name: recommendation-engine
+          image: svaraloka/recommendation-engine:latest
+          ports:
+            - containerPort: 8004
+          env:
+            - name: QDRANT_URL
+              value: "http://qdrant-svc:6333"
+            - name: OPENAI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: svaraloka-secrets
+                  key: openai-api-key
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "250m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: recommendation-engine-svc
+  namespace: svaraloka
+spec:
+  selector:
+    app: recommendation-engine
+  ports:
+    - port: 8004
+      targetPort: 8004
+  type: ClusterIP
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: svaraloka-ingress
+  namespace: svaraloka
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: svaraloka.local
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: api-gateway-svc
+                port:
+                  number: 8000
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend-svc
+                port:
+                  number: 3000

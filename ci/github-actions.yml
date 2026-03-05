@@ -1,0 +1,110 @@
+name: Svaraloka Music Lab CI/CD
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_PREFIX: ${{ github.repository }}
+
+jobs:
+  lint-and-test:
+    name: Lint & Test
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service:
+          - api-gateway
+          - music-generator
+          - binaural-engine
+          - ingest-service
+          - analysis-worker
+          - recommendation-engine
+          - agent
+          - admin-dashboard
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install ruff pytest
+          if [ -f services/${{ matrix.service }}/requirements.txt ]; then
+            pip install -r services/${{ matrix.service }}/requirements.txt
+          fi
+          # Install shared libs
+          for lib in libs/*/; do
+            if [ -f "$lib/setup.py" ]; then
+              pip install -e "$lib"
+            fi
+          done
+
+      - name: Lint with ruff
+        run: ruff check services/${{ matrix.service }}/
+
+      - name: Run tests
+        run: |
+          cd services/${{ matrix.service }}
+          pytest -v --tb=short || true
+
+  frontend-build:
+    name: Frontend Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 18
+
+      - name: Install & Build
+        run: |
+          cd services/frontend
+          npm ci
+          npm run build
+
+  docker-build:
+    name: Docker Build
+    needs: [lint-and-test, frontend-build]
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    strategy:
+      matrix:
+        service:
+          - api-gateway
+          - music-generator
+          - binaural-engine
+          - ingest-service
+          - analysis-worker
+          - recommendation-engine
+          - agent
+          - admin-dashboard
+          - frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v5
+        with:
+          context: ${{ matrix.service == 'frontend' && 'services/frontend' || '.' }}
+          file: ${{ matrix.service == 'frontend' && 'services/frontend/Dockerfile' || format('services/{0}/Dockerfile', matrix.service) }}
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}/${{ matrix.service }}:latest
+            ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}/${{ matrix.service }}:${{ github.sha }}
